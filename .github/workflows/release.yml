@@ -97,6 +97,7 @@ jobs:
           platforms: arm64
       - uses: DeterminateSystems/nix-installer-action@v23
         with:
+          source-tag: v3.24.5
           extra-conf: ${{ matrix.emulate && 'extra-platforms = aarch64-linux' || '' }}
       - id: nix
         shell: bash
