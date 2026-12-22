@@ -47,6 +47,8 @@ jobs:
         run: cross build --release --target "${{ matrix.target }}"
       - name: Build
         if: matrix.zigbuild
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "11.0"
         run: cargo zigbuild --release --target "${{ matrix.target }}"
       - name: Name artifact + checksum
         run: |
