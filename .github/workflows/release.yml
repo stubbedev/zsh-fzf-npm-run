@@ -29,38 +29,30 @@ jobs:
       matrix:
         include:
           - target: x86_64-unknown-linux-musl
-            os: ubuntu-latest
-            cross: true
           - target: aarch64-unknown-linux-musl
-            os: ubuntu-latest
-            cross: true
           - target: aarch64-apple-darwin
-            os: macos-latest
-            cross: false
-    runs-on: ${{ matrix.os }}
+            zigbuild: ghcr.io/rust-cross/cargo-zigbuild@sha256:e98041d7748fa23021dc2ceabd710cf86548bdec7e934da7cc6c152f15566e69
+    runs-on: ubuntu-latest
+    container: ${{ matrix.zigbuild }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
+        if: ${{ !matrix.zigbuild }}
         with:
           targets: ${{ matrix.target }}
       - uses: taiki-e/install-action@cross
-        if: matrix.cross
+        if: ${{ !matrix.zigbuild }}
       - name: Build
-        run: |
-          if [ "${{ matrix.cross }}" = "true" ]; then
-            cross build --release --target "${{ matrix.target }}"
-          else
-            cargo build --release --target "${{ matrix.target }}"
-          fi
+        if: ${{ !matrix.zigbuild }}
+        run: cross build --release --target "${{ matrix.target }}"
+      - name: Build
+        if: matrix.zigbuild
+        run: cargo zigbuild --release --target "${{ matrix.target }}"
       - name: Name artifact + checksum
         run: |
           asset="npm-run-comp-${{ matrix.target }}"
           cp "target/${{ matrix.target }}/release/npm-run-comp" "$asset"
-          if command -v sha256sum >/dev/null 2>&1; then
-            sha256sum "$asset" > "$asset.sha256"
-          else
-            shasum -a 256 "$asset" > "$asset.sha256"
-          fi
+          sha256sum "$asset" > "$asset.sha256"
       - uses: softprops/action-gh-release@v3
         with:
           files: |
@@ -69,25 +61,19 @@ jobs:
 
   cache:
     name: push nix build to xilo (${{ matrix.system }})
-    # Build the nix package for this tag on every supported system and push
+    # Build the nix package for this tag on each Linux system and push
     # each closure to the self-hosted xilo cache (xilos.dev) so flake
-    # consumers pull a prebuilt binary instead of recompiling. Covers the same
-    # architectures as the release binaries above; aarch64-linux is built under
+    # consumers pull a prebuilt binary instead of recompiling. aarch64-linux is built under
     # qemu on an x86_64 runner (no free native ARM Linux runner).
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         include:
           - system: x86_64-linux
-            os: ubuntu-latest
             emulate: false
           - system: aarch64-linux
-            os: ubuntu-latest
             emulate: true
-          - system: aarch64-darwin
-            os: macos-latest
-            emulate: false
     steps:
       - uses: actions/checkout@v7
       - name: Enable aarch64 emulation
