@@ -1,122 +1,127 @@
-# justfile for zsh-fzf-npm-run (Rust completion engine + zsh shim)
-# Run `just` to see all available commands.
-
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
-# Default — list recipes.
+bin := "bin/npm-run-comp"
+pkg := "./cmd/npm-run-comp"
+dist := "dist"
+
+[doc("List all recipes")]
 default:
     @just --list --unsorted
 
-# ─────────────────────────── Build & Test ───────────────────────────
+[doc("Run every gate in order: vet, lint, test, smoke")]
+check: vet lint test smoke
 
-# Build the release binary (the shim auto-uses target/release/npm-run-comp).
-build:
-    cargo build --release
-    @echo "Built target/release/npm-run-comp"
+[doc("Static analysis of every package with go vet")]
+vet:
+    go vet ./...
 
+[doc("Lint every package; settings live in .golangci.yml")]
+lint:
+    golangci-lint run
+
+[doc("Format every Go source in place")]
 fmt:
-    cargo fmt
+    golangci-lint fmt
 
-# Enable the pre-commit format gate (git hooksPath = .githooks). Idempotent.
-install-hooks:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    git config core.hooksPath .githooks
-    echo "git config core.hooksPath = .githooks"
-    echo "pre-commit 'cargo fmt --check' gate is now active (bypass with --no-verify)."
+[doc("Fail when a Go source is not formatted; what the pre-commit hook runs")]
+fmt-check:
+    golangci-lint fmt --diff
 
-# Auto-fix formatting, then run the clippy gate (-D warnings).
-lint: fmt
-    cargo clippy --all-targets -- -D warnings
+[doc("Run the test suite of every package, passing extra go test flags through")]
+test *flags:
+    go test {{flags}} ./...
 
-# Read-only lint gate matching CI: fmt --check + clippy -D warnings.
-lint-check:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    if ! cargo fmt --check; then
-        echo "code is not formatted; run 'just fmt'"
-        exit 1
-    fi
-    cargo clippy --all-targets -- -D warnings
+[doc("Run the benchmarks")]
+bench:
+    go test -run '^$' -bench . -benchmem ./...
 
-test:
-    cargo test
+[doc("Build the completion engine into bin/, where the shim picks it up")]
+build:
+    go build -trimpath -ldflags='-s -w' -o {{bin}} {{pkg}}
 
-# Shim + binary smoke test against a scratch project.
+[doc("Shim + engine smoke test against a scratch project")]
 smoke: build
     zsh tests/run.zsh
 
-check: lint test smoke
+[doc("Cross-compile the engine for one GOOS/GOARCH target, discarding the output")]
+cross target:
+    GOOS={{quote(parent_directory(target))}} GOARCH={{quote(file_name(target))}} CGO_ENABLED=0 go build -o /dev/null {{pkg}}
 
+[doc("Build the Nix package with its tests")]
+nix:
+    nix build --print-build-logs .#default
+
+[doc("Build every release asset with its checksum into dist/, named by the targets the shim downloads")]
+dist:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    rm -rf {{dist}}
+    mkdir -p {{dist}}/bin {{dist}}/sum
+    while read -r goos goarch target; do
+      asset="npm-run-comp-$target"
+      GOOS=$goos GOARCH=$goarch CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o "{{dist}}/bin/$asset" {{pkg}}
+      (cd {{dist}}/bin && sha256sum "$asset" > "../sum/$asset.sha256")
+    done <<'TARGETS'
+    linux amd64 x86_64-unknown-linux-musl
+    linux arm64 aarch64-unknown-linux-musl
+    darwin arm64 aarch64-apple-darwin
+    TARGETS
+    test "$({{dist}}/bin/npm-run-comp-x86_64-unknown-linux-musl version)" = "$(<VERSION)"
+
+[doc("Fail unless the tag names the version in VERSION")]
+verify-tag tag:
+    test {{quote(tag)}} = "v$(<VERSION)"
+
+[doc("Run fmt-check before every commit (git hooksPath = .githooks)")]
+install-hooks:
+    git config core.hooksPath .githooks
+
+[doc("Remove build outputs")]
 clean:
-    cargo clean
+    rm -rf bin {{dist}}
 
-# ─────────────────────────── Release ───────────────────────────
-
-# Show what the next tag would be for each bump kind.
+[doc("Show the version each release recipe would publish")]
 release-preview:
     #!/usr/bin/env bash
     set -euo pipefail
-    CURRENT_TAG=$(git tag -l 'v*.*.*' --sort=-v:refname | head -1)
-    CURRENT_TAG=${CURRENT_TAG:-v0.0.0}
-    CURRENT_VERSION=${CURRENT_TAG#v}
-    MAJOR=$(echo "$CURRENT_VERSION" | cut -d. -f1)
-    MINOR=$(echo "$CURRENT_VERSION" | cut -d. -f2)
-    PATCH=$(echo "$CURRENT_VERSION" | cut -d. -f3)
-    echo "Current tag: $CURRENT_TAG"
-    echo "  release-major: v$((MAJOR + 1)).0.0"
-    echo "  release-minor: v${MAJOR}.$((MINOR + 1)).0"
-    echo "  release-patch: v${MAJOR}.${MINOR}.$((PATCH + 1))"
-
-_release-checks:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    BRANCH=$(git rev-parse --abbrev-ref HEAD)
-    DEFAULT_BRANCH=$(git rev-parse --abbrev-ref origin/HEAD 2>/dev/null | sed 's|^origin/||' || true)
-    if [ -z "${DEFAULT_BRANCH:-}" ]; then
-        DEFAULT_BRANCH=$(git remote show origin 2>/dev/null | awk '/HEAD branch/ {print $NF}' || echo master)
-    fi
-    if [ "$BRANCH" != "$DEFAULT_BRANCH" ]; then
-        echo "Error: not on default branch '$DEFAULT_BRANCH' (currently '$BRANCH')." >&2
-        exit 1
-    fi
-    just check
-    if [ -n "$(git status --porcelain)" ]; then
-        echo "Formatting/lint produced changes — staging + committing."
-        git add -A
-        git commit -m "chore: format code for release"
-    fi
+    current=$(<VERSION)
+    IFS=. read -r major minor patch <<<"$current"
+    echo "Current: v$current"
+    echo "  release-major: v$((major + 1)).0.0"
+    echo "  release-minor: v${major}.$((minor + 1)).0"
+    echo "  release-patch: v${major}.${minor}.$((patch + 1))"
 
 _release bump:
     #!/usr/bin/env bash
     set -euo pipefail
-    just _release-checks
-    CURRENT_TAG=$(git tag -l 'v*.*.*' --sort=-v:refname | head -1)
-    CURRENT_TAG=${CURRENT_TAG:-v0.0.0}
-    CURRENT_VERSION=${CURRENT_TAG#v}
-    MAJOR=$(echo "$CURRENT_VERSION" | cut -d. -f1)
-    MINOR=$(echo "$CURRENT_VERSION" | cut -d. -f2)
-    PATCH=$(echo "$CURRENT_VERSION" | cut -d. -f3)
+    branch=$(git rev-parse --abbrev-ref HEAD)
+    default=$(git rev-parse --abbrev-ref origin/HEAD | sed 's|^origin/||')
+    if [ "$branch" != "$default" ]; then
+        echo "not on the default branch '$default' (on '$branch')" >&2
+        exit 1
+    fi
+    if [ -n "$(git status --porcelain)" ]; then
+        echo "working tree is not clean" >&2
+        exit 1
+    fi
+    just check
+    IFS=. read -r major minor patch <VERSION
     case "{{bump}}" in
-        major) NEW="$((MAJOR + 1)).0.0" ;;
-        minor) NEW="${MAJOR}.$((MINOR + 1)).0" ;;
-        patch) NEW="${MAJOR}.${MINOR}.$((PATCH + 1))" ;;
-        *) echo "unknown bump kind: {{bump}}"; exit 1 ;;
+        major) next="$((major + 1)).0.0" ;;
+        minor) next="${major}.$((minor + 1)).0" ;;
+        patch) next="${major}.${minor}.$((patch + 1))" ;;
+        *) echo "unknown bump kind: {{bump}}" >&2; exit 1 ;;
     esac
-    # Cargo.toml version MUST match the tag: release.yml refuses to publish when
-    # `v$version` != the pushed tag. Bump both the manifest and the lock before
-    # tagging so the CI guard passes and the shim's version check lines up.
-    sed -i -E 's/^version = "[^"]*"/version = "'"$NEW"'"/' Cargo.toml
-    cargo update -p npm-run-comp
-    git add Cargo.toml Cargo.lock
-    git commit -m "chore: bump to v${NEW}"
-    git tag -a "v${NEW}" -m "v${NEW}"
+    echo "$next" > VERSION
+    git add VERSION
+    git commit -m "chore: bump to v${next}"
+    git tag -a "v${next}" -m "v${next}"
     git push origin HEAD
-    git push origin "v${NEW}"
-    echo
-    echo "Tagged v${NEW}."
-    echo "Watch the release build: gh run watch || open https://github.com/stubbedev/zsh-fzf-npm-run/actions"
+    git push origin "v${next}"
 
+[doc("Tag and push the next patch release")]
 release-patch: (_release "patch")
+[doc("Tag and push the next minor release")]
 release-minor: (_release "minor")
+[doc("Tag and push the next major release")]
 release-major: (_release "major")

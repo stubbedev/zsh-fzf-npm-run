@@ -9,36 +9,59 @@ permissions:
   contents: read
 
 jobs:
-  check:
+  lint:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
-      - name: Format
-        run: cargo fmt --check
-      - name: Clippy
-        run: cargo clippy --all-targets -- -D warnings
+          go-version-file: go.mod
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
+      - name: Vet
+        run: just vet
       - name: Test
-        run: cargo test
+        run: just test -race
+
+  cross:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        target: [linux/amd64, linux/arm64, darwin/arm64]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
+      - name: Build
+        env:
+          TARGET: ${{ matrix.target }}
+        run: just cross "$TARGET"
 
   smoke:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
       - name: Install zsh
         run: sudo apt-get update && sudo apt-get install -y zsh
-      - name: Build engine
-        run: cargo build --release
       - name: Shim + engine smoke test
-        run: zsh tests/run.zsh
+        run: just smoke
       - name: Completions run against real npm
         run: |
-          bin=target/release/npm-run-comp
+          bin=bin/npm-run-comp
           tmp=$(mktemp -d)
           echo '{"scripts":{"dev":"vite","build":"tsc"}}' > "$tmp/package.json"
           # Top level must offer `run` — the alias npm's own help hides.
@@ -66,7 +89,7 @@ jobs:
         run: echo "version=$(nix --version | awk '{print $NF}')" >> "$GITHUB_OUTPUT"
       - uses: nix-community/cache-nix-action@v7
         with:
-          primary-key: nix-${{ steps.nix.outputs.version }}-${{ runner.os }}-${{ hashFiles('**/flake.lock', '**/Cargo.lock') }}
+          primary-key: nix-${{ steps.nix.outputs.version }}-${{ runner.os }}-${{ hashFiles('**/flake.lock', '**/go.sum') }}
           restore-prefixes-first-match: nix-${{ steps.nix.outputs.version }}-${{ runner.os }}-
           purge: true
           purge-prefixes: nix-${{ steps.nix.outputs.version }}-${{ runner.os }}-

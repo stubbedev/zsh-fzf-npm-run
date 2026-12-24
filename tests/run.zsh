@@ -5,7 +5,7 @@
 #
 # Verifies the plugin sources cleanly and locates the engine, then drives the
 # npm-run-comp binary against a scratch project across the behaviours the shim
-# relies on. Unit-level logic is covered by `cargo test`.
+# relies on. Unit-level logic is covered by `go test ./...`.
 
 typeset -i _PASS=0 _FAIL=0
 
@@ -28,10 +28,9 @@ assert_not_contains() {
 section() { printf '\n── %s ──\n' "$1" }
 
 PLUGIN_DIR="${0:a:h}/.."
-BIN="$PLUGIN_DIR/target/release/npm-run-comp"
-[[ -x "$BIN" ]] || BIN="$PLUGIN_DIR/target/debug/npm-run-comp"
+BIN="$PLUGIN_DIR/bin/npm-run-comp"
 if [[ ! -x "$BIN" ]]; then
-    printf 'ERROR: build first (cargo build --release or `just smoke`)\n' >&2
+    printf 'ERROR: build first (just build or just smoke)\n' >&2
     exit 1
 fi
 

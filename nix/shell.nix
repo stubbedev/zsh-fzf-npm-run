@@ -1,13 +1,19 @@
 {
-  perSystem = { pkgs, ... }: {
+  perSystem = { pkgs, self', ... }: {
     devShells.default = pkgs.mkShell {
+      inputsFrom = [ self'.packages.default ];
+
       packages = with pkgs; [
-        cargo
-        rustc
-        rustfmt
-        clippy
+        gopls
+        golangci-lint
         just
+        zsh
       ];
+
+      env = {
+        CGO_ENABLED = 0;
+        GOTOOLCHAIN = "local";
+      };
     };
 
     formatter = pkgs.nixpkgs-fmt;

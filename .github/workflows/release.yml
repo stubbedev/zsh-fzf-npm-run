@@ -5,61 +5,37 @@ on:
     tags: ["v*"]
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - name: Check tag matches Cargo.toml version
-        run: |
-          ver=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
-          if [ "v$ver" != "$GITHUB_REF_NAME" ]; then
-            echo "tag $GITHUB_REF_NAME does not match Cargo.toml version v$ver" >&2
-            exit 1
-          fi
-      - uses: dtolnay/rust-toolchain@stable
-      - run: cargo test
-
   build:
-    needs: test
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: x86_64-unknown-linux-musl
-          - target: aarch64-unknown-linux-musl
-          - target: aarch64-apple-darwin
-            zigbuild: ghcr.io/rust-cross/cargo-zigbuild@sha256:e98041d7748fa23021dc2ceabd710cf86548bdec7e934da7cc6c152f15566e69
     runs-on: ubuntu-latest
-    container: ${{ matrix.zigbuild }}
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-        if: ${{ !matrix.zigbuild }}
         with:
-          targets: ${{ matrix.target }}
-      - uses: taiki-e/install-action@cross
-        if: ${{ !matrix.zigbuild }}
-      - name: Build
-        if: ${{ !matrix.zigbuild }}
-        run: cross build --release --target "${{ matrix.target }}"
-      - name: Build
-        if: matrix.zigbuild
-        env:
-          MACOSX_DEPLOYMENT_TARGET: "11.0"
-        run: cargo zigbuild --release --target "${{ matrix.target }}"
-      - name: Name artifact + checksum
-        run: |
-          asset="npm-run-comp-${{ matrix.target }}"
-          cp "target/${{ matrix.target }}/release/npm-run-comp" "$asset"
-          sha256sum "$asset" > "$asset.sha256"
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
+      - name: Check the tag matches VERSION
+        run: just verify-tag "$GITHUB_REF_NAME"
+      - name: Test
+        run: just test
+      - name: Build every target
+        run: just dist
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: dist/bin/*
       - uses: softprops/action-gh-release@v3
         with:
           files: |
-            npm-run-comp-${{ matrix.target }}
-            npm-run-comp-${{ matrix.target }}.sha256
+            dist/bin/*
+            dist/sum/*
 
   cache:
     name: push nix build to xilo (${{ matrix.system }})
@@ -92,7 +68,7 @@ jobs:
         run: echo "version=$(nix --version | awk '{print $NF}')" >> "$GITHUB_OUTPUT"
       - uses: nix-community/cache-nix-action@v7
         with:
-          primary-key: nix-${{ steps.nix.outputs.version }}-${{ matrix.system }}-${{ hashFiles('**/flake.lock', '**/Cargo.lock') }}
+          primary-key: nix-${{ steps.nix.outputs.version }}-${{ matrix.system }}-${{ hashFiles('**/flake.lock', '**/go.sum') }}
           restore-prefixes-first-match: nix-${{ steps.nix.outputs.version }}-${{ matrix.system }}-
           purge: true
           purge-prefixes: nix-${{ steps.nix.outputs.version }}-${{ matrix.system }}-

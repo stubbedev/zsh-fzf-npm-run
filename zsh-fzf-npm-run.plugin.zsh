@@ -58,7 +58,7 @@ function _npm_run_refresh_latest() {
 
 # Sets REPLY to the binary version to run: the newest published release
 # (cached, refreshed in the background at most once a day), falling back to the
-# Cargo.toml floor when no release has been resolved yet.
+# checkout's VERSION when no release has been resolved yet.
 function _npm_run_wanted_version() {
   REPLY=""
   local stamp="$NPM_RUN_CACHE_DIR/latest.stamp"
@@ -71,21 +71,15 @@ function _npm_run_wanted_version() {
     REPLY="$cached"
     return 0
   fi
-  local line
-  while IFS= read -r line; do
-    if [[ "$line" == version*=* ]]; then
-      REPLY="${${line#*\"}%%\"*}"
-      return 0
-    fi
-  done <"$_NPM_RUN_PLUGIN_DIR/Cargo.toml" 2>/dev/null
-  return 1
+  IFS= read -r REPLY <"$_NPM_RUN_PLUGIN_DIR/VERSION" 2>/dev/null
+  [[ -n "$REPLY" ]]
 }
 
 function _npm_run_locate_binary() {
   local c
-  # Prefer the downloaded binary; then one committed to the plugin's bin/; then
-  # a local dev build (target/release, for unsupported platforms / development).
-  for c in "$_NPM_RUN_BIN_DIR/npm-run-comp" "$_NPM_RUN_PLUGIN_DIR/bin/npm-run-comp" "$_NPM_RUN_PLUGIN_DIR/target/release/npm-run-comp"; do
+  # Prefer the downloaded binary; then a local build in the plugin's bin/
+  # (`just build`, for unsupported platforms / development).
+  for c in "$_NPM_RUN_BIN_DIR/npm-run-comp" "$_NPM_RUN_PLUGIN_DIR/bin/npm-run-comp"; do
     if [[ -x "$c" ]]; then
       _NPM_RUN_COMP_BIN="$c"
       return 0
@@ -102,8 +96,8 @@ function _npm_run_ensure_binary() {
   local wanted=$REPLY
 
   if _npm_run_locate_binary; then
-    # Dev build (target/release) is a local escape hatch — never touched.
-    [[ "$_NPM_RUN_COMP_BIN" == "$_NPM_RUN_PLUGIN_DIR/target/release/"* ]] && return 0
+    # Local build (bin/) is an escape hatch — never touched.
+    [[ "$_NPM_RUN_COMP_BIN" == "$_NPM_RUN_PLUGIN_DIR/bin/"* ]] && return 0
     local vfile="" have=""
     [[ "$_NPM_RUN_COMP_BIN" == "$_NPM_RUN_BIN_DIR/"* ]] && vfile="$_NPM_RUN_BIN_DIR/.version"
     if [[ -n "$vfile" && -f "$vfile" ]]; then

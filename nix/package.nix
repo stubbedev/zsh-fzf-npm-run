@@ -1,14 +1,13 @@
 {
-  perSystem = { config, lib, pkgs, ... }:
+  perSystem = { config, inputs', lib, pkgs, ... }:
     let
-      crate = (lib.importTOML ../Cargo.toml).package;
       npm-run-comp = config.packages.npm-run-comp;
     in
     {
       packages = {
-        npm-run-comp = pkgs.rustPlatform.buildRustPackage {
-          pname = crate.name;
-          inherit (crate) version;
+        npm-run-comp = (pkgs.buildGoModule.override { go = inputs'.devtools.packages.go; }) {
+          pname = "npm-run-comp";
+          version = lib.strings.trim (builtins.readFile ../VERSION);
 
           src = lib.fileset.toSource {
             root = ../.;
@@ -21,15 +20,21 @@
             );
           };
 
-          # Vendors deps straight from the committed Cargo.lock, so there is no
-          # separate hash to bump — `cargo update` + commit is the only step.
-          cargoLock.lockFile = ../Cargo.lock;
+          vendorHash = null;
+
+          subPackages = [ "cmd/npm-run-comp" ];
+
+          env.CGO_ENABLED = 0;
+
+          ldflags = [ "-s" "-w" ];
+
+          doCheck = true;
 
           meta = {
-            inherit (crate) description;
+            description = "Completion engine for zsh-fzf-npm-run";
             homepage = "https://github.com/stubbedev/zsh-fzf-npm-run";
             license = lib.licenses.mit;
-            mainProgram = crate.name;
+            mainProgram = "npm-run-comp";
             platforms = lib.platforms.unix;
           };
         };

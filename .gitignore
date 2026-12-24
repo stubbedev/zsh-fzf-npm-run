@@ -11,9 +11,10 @@ Thumbs.db
 # Node (if testing locally)
 node_modules/
 
-# Rust build artifacts + downloaded/committed binary
-/target
+# Local engine build + release assets
 /bin
+/dist
+*.test
 
 # AI tools
 .claude/

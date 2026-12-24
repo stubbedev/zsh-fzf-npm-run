@@ -49,7 +49,7 @@ echo 'source ~/.zsh/zsh-fzf-npm-run/zsh-fzf-npm-run.plugin.zsh' >> ~/.zshrc
 ## Requirements
 
 - zsh
-- `curl` or `wget` to auto-download the completion engine _(or `cargo` to build it locally — see [Development](#development))_
+- `curl` or `wget` to auto-download the completion engine _(or `go` to build it locally — see [Development](#development))_
 - [fzf](https://github.com/junegunn/fzf) _(optional — native zsh menu used as fallback)_
 
 No `jq`, `node`, or `deno` is needed: the engine parses `package.json` and
@@ -57,7 +57,7 @@ No `jq`, `node`, or `deno` is needed: the engine parses `package.json` and
 
 ## How it works
 
-Completions are served by a small Rust binary, `npm-run-comp`. On first load the
+Completions are served by a small Go binary, `npm-run-comp`. On first load the
 plugin downloads the prebuilt release matching this checkout in the background
 (verified against its published SHA-256) into `~/.cache/npm-run/bin/`; no local
 toolchain is required and `git pull` upgrades everything. The shim just hands
@@ -104,10 +104,8 @@ Press `Tab` after any supported command. Type to filter.
 
 ## Cache
 
-Everything lives under `~/.cache/npm-run/`.
-
 - **Engine binary** — `~/.cache/npm-run/bin/`, tracked against the latest release
-- **Scraped `--help` output** — keyed by the tool binary's mtime + size, so a tool upgrade invalidates it instantly with no extra process spawns
+- **Scraped `--help` output** — `~/.cache/npm-run-comp/` (or `$PACKAGE_COMPLETIONS_CACHE_DIR`), keyed by the tool binary's mtime + size, so a tool upgrade invalidates it instantly with no extra process spawns
 
 Project scripts/tasks are parsed fresh on every tab press (a native JSON parse
 of one file — microseconds), so there is nothing to invalidate there.
@@ -115,24 +113,25 @@ of one file — microseconds), so there is nothing to invalidate there.
 To reset:
 
 ```sh
-rm -rf ~/.cache/npm-run/
+rm -rf ~/.cache/npm-run/ ~/.cache/npm-run-comp/
 ```
 
 ## Development
 
-The engine is a Rust crate; [`just`](https://github.com/casey/just) wraps the
+The engine is a Go module; [`just`](https://github.com/casey/just) wraps the
 common tasks.
 
 ```sh
-just build        # cargo build --release (the shim auto-uses target/release/)
-just test         # cargo test
+just build        # go build into bin/ (the shim auto-uses bin/npm-run-comp)
+just test         # go test ./...
 just smoke        # build + shim/engine smoke test (tests/run.zsh)
-just check        # lint + test + smoke
+just check        # vet + lint + test + smoke
 ```
 
 Releases are cut with `just release-patch|minor|major`, which bumps
-`Cargo.toml`, tags, and pushes; CI builds the per-platform binaries and attaches
-them (with checksums) to the GitHub release the plugin downloads from.
+`VERSION`, tags, and pushes; CI cross-compiles every platform's binary on Linux
+and attaches them (with checksums) to the GitHub release the plugin downloads
+from.
 
 A Nix flake is also provided:
 
